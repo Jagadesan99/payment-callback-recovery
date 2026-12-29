@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Callback recovery · Merchant operations</title>
+<style>
+* {box-sizing:border-box}
+body {margin:0;background:#f3f5f9;color:#17233b;font:15px/1.5 system-ui,sans-serif}
+main,header div {max-width:1110px;margin:auto;padding:0 25px}
+header {background:#102240;color:white}
+header div,.row {display:flex;align-items:center;justify-content:space-between;gap:12px}
+header div {height:62px;font-weight:600}
+header span {font-size:12px;color:#c5d4ee}
+header b {color:#6eebc5;margin-right:10px;letter-spacing:-2px;font-size:20px}
+h1,h2,p {margin:0}
+h1 {font-size:29px;letter-spacing:-1px}
+h2 {font-size:22px}
+p,small {color:#53647c}
+small {font-size:13px}
+.title {margin:26px 0 20px}
+.layout {display:grid;grid-template-columns: 42% 1fr;gap:19px;align-items:start;margin-bottom:36px}
+section {background:white;border:1px solid #dce3eb;border-radius:12px;overflow:hidden}
+button,input,select {font:inherit;color:inherit}
+button,select {cursor:pointer}
+button,select,input[type=search] {border:1px solid #ccd5e2;border-radius:7px;padding:9px 13px;background:white}
+button {font-weight:600}
+button:hover {background:#f2f6fc}
+button:focus-visible {outline:3px solid #5269ce;outline-offset:-3px}
+input[type=search]{min-width:0;flex:1}
+.filters {padding:15px}
+.case {width:100%;border:0;border-top:1px solid #e4e8ef;border-radius:0;padding:11px 18px;font-size:14px;text-align:left}
+.case[aria-pressed=true] {background:#ecf2ff;box-shadow:inset 4px 0 #315bce}
+.case small {display:block;font-weight:400;margin-top:2px}
+.tag {font-size:12px;padding:4px 10px;font-weight:650;border-radius:20px;white-space:nowrap}
+.Ready {background:#dff3ed;color:#065d4e}
+.Hold {background:#fff0d8;color:#89460b}
+.Delivered {background:#e3ecff;color:#214ea2}
+.Waiting {background:#edf0f4;color:#4d5b71}
+#detail {padding:22px 26px}
+.summary {padding:14px 0 18px;border-bottom:1px solid #dce3eb}
+.summary p {margin-top:5px}
+h3 {font-size:12px;letter-spacing:1.4px;text-transform:uppercase;color:#526580;margin:20px 0 10px}
+.event {padding:9px 0 9px 16px;border-left:2px solid #cad8ef;position:relative;font-size:14px}
+.event:before {content:"";position:absolute;left:-5px;top:16px;background:#315bce;border-radius:50%;height:8px;width:8px}
+.event b {font-weight:600;text-transform:capitalize}
+code {font-size:13px}
+.box {border:1px solid #dce3eb;background:#f6f8fb;border-radius:9px;padding:16px;margin-top:19px}
+.box p {font-size:14px;margin:5px 0 12px}
+label {display:flex;align-items:center;gap:6px;font-size:14px}
+.primary {border:0;background:#244fc5;color:white;width:100%;margin-top:14px;padding:11px}
+.primary:hover {background:#173eae}
+.primary:disabled {opacity:.6}
+#feedback:not(:empty) {margin-bottom:15px;padding:12px;background:#e2eafa;color:#173e77}
+.empty {padding:20px}
+@media(max-width:760px){.layout{grid-template-columns:1fr}#list{max-height:202px;overflow:auto}main,header div{padding:0 13px}h1{font-size:22px}.title p{font-size:13px}.event{flex-wrap:wrap}#detail{padding:16px}header span{font-size:11px}.filters{padding:10px}select{max-width:49%}.row{gap:6px}.case{padding:10px 12px}}
+</style>
+<header><div><strong><b>››</b> Merchant operations</strong><span>Sandbox · UTC</span></div></header>
+<main>
+  <div class="row title"><div><h1>Callback recovery</h1><p id="stats"></p></div>
+    <button id="refresh">Refresh</button>
+  </div>
+  <div role="status" id="feedback"></div>
+  <div class="layout">
+    <section aria-label="Order list">
+      <div class="row filters">
+        <input id="query" type="search" placeholder="Find order ID" aria-label="Find order ID">
+        <select id="filter" aria-label="Filter status">
+          <option value="">All statuses</option><option>Ready</option><option>Hold</option>
+          <option>Waiting</option><option>Delivered</option>
+        </select>
+      </div>
+      <div id="list"></div>
+    </section>
+    <section id="detail" aria-label="Order details"></section>
+  </div>
+</main>
+<script>
+const el = id => document.getElementById(id);
+const cash = item => new Intl.NumberFormat("en-IN", {
+  style:"currency", currency:item.currency
+}).format(item.amount/100);
+let orders = [], selected, pending = false;
+
+function node(tag, text, cls="") {
+  const n = document.createElement(tag);
+  n.className = cls;
+  n.textContent = text;
+  return n;
+}
+function row(...children) {
+  const n = node("div","","row");
+  n.append(...children);
+  return n;
+}
+const tag = o => node("span",o.status,"tag "+o.status);
+
+function render() {
+  el("stats").textContent = orders.length + " orders   /   " +
+    orders.filter(o=>o.status==="Ready").length + " ready for review";
+  const visible = orders.filter(o=>
+    (!el("filter").value || el("filter").value===o.status) &&
+     o.id.includes(el("query").value.toUpperCase().trim()));
+  if (!visible.some(o=>o.id===selected)) selected=visible[0]?.id;
+  const list=el("list"), detail=el("detail");
+  list.replaceChildren();
+  detail.replaceChildren();
+  for (const o of visible) {
+    const btn=node("button","","case row");
+    btn.setAttribute("aria-pressed",o.id===selected);
+    const label=node("div",o.id);
+    label.append(node("small",o.reason+" · "+cash(o)));
+    btn.append(label,tag(o));
+    btn.onclick=()=>{
+      selected=o.id;
+      el("feedback").textContent="";
+      render();
+      list.querySelector('[aria-pressed=true]').focus({preventScroll:true});
+    };
+    list.append(btn);
+  }
+  const o=visible.find(o=>o.id===selected);
+  if (!o) {
+    detail.append(node("p","No matching orders. Try another filter.","empty"));
+    return;
+  }
+  detail.append(row(node("h2",o.id),tag(o)));
+  const summary=node("div","","summary");
+  summary.append(row(node("strong",o.reason),node("strong",cash(o))),node("p",o.next_step));
+  detail.append(summary,node("h3","Gateway timeline"));
+  for (const event of o.events) {
+    const line=row(node("code",event.time.slice(11,19)),node("b",event.kind),
+                   node("small",event.id),node("span",cash(event)));
+    line.classList.add("event");
+    detail.append(line);
+  }
+  if (o.attempts.length) {
+    detail.append(node("h3","Delivery log"));
+    const notes={unconfirmed:"No receipt",duplicate:"Already applied",applied:"Confirmed",conflict:"Key conflict"};
+    for (const a of o.attempts) detail.append(row(node("code",a.time),node("strong",notes[a.outcome])));
+  }
+  if (o.status==="Ready") {
+    const box=node("div","","box");
+    box.append(node("strong","Confirm delivery to the demo store"),
+      node("p","Resends the captured event only. No payment or refund is initiated."));
+    if (!o.attempts.length) {
+      const label=node("label","Simulate a lost response");
+      const check=node("input","");
+      check.type="checkbox";
+      check.id="loss";
+      label.prepend(check);
+      box.append(label);
+    }
+    const btn=node("button","Approve and retry","primary");
+    btn.disabled=pending;
+    btn.onclick=()=>retry(o);
+    box.append(btn);
+    detail.append(box);
+  }
+}
+async function refresh(message="") {
+  try {
+    const r=await fetch("/orders");
+    if (!r.ok) throw Error();
+    orders=await r.json();
+    el("feedback").textContent=message;
+    render();
+  } catch { el("feedback").textContent="Could not refresh. Check the local server before retrying."; }
+}
+async function retry(o) {
+  if (pending) return;
+  pending=true;
+  const body={revision:o.revision, simulate_loss:el("loss")?.checked || false};
+  render();
+  let message;
+  try {
+    const r=await fetch("/orders/"+o.id+"/retry",{
+      method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)
+    });
+    const result=await r.json();
+    message=o.id+" · "+(r.ok ? result.reason+" · "+result.next_step : result.detail);
+  } catch { message="Unknown delivery outcome. Review updated evidence before retrying."; }
+  pending=false;
+  await refresh(message);
+}
+el("refresh").onclick=()=>refresh();
+el("filter").onchange=el("query").oninput=render;
+refresh();
+</script>
+</html>
